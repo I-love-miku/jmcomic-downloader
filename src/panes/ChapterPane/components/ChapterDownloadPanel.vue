@@ -3,7 +3,7 @@ import { PartialSelectionOptions, SelectionArea, SelectionEvent } from '@viselec
 import { computed, defineComponent, nextTick, PropType, ref, watch, watchEffect, useTemplateRef } from 'vue'
 import { ChapterInfo, commands, DownloadTaskState } from '../../../bindings.ts'
 import { useStore } from '../../../store.ts'
-import { DropdownOption, NButton, NCheckbox, NDropdown, NRadioButton, NRadioGroup } from 'naive-ui'
+import { DropdownOption, NButton, NCheckbox, NDropdown } from 'naive-ui'
 import { ChapterPaneMode } from '../ChapterPane.vue'
 
 type State = DownloadTaskState | 'Idle'
@@ -11,18 +11,20 @@ type State = DownloadTaskState | 'Idle'
 const store = useStore()
 
 const props = defineProps<{
+  source:string
   reload: () => void
 }>()
 
 const chapterPaneMode = defineModel<ChapterPaneMode>('chapterPaneMode', { required: true })
 
 const selectionOptions: PartialSelectionOptions = {
-  selectables: '.selectable',
+  selectables: '.'+props.source+' .selectable',
   features: { deselectOnBlur: true },
-  boundaries: '.chapter-download-pane-selection-container',
+  boundaries: '.'+props.source+'.chapter-download-pane-selection-container',
 }
 
-const chapterInfos = computed<ChapterInfo[]>(() => store.pickedComic?.chapterInfos ?? [])
+const comic=computed(()=>store.details[props.source])
+const chapterInfos = computed<ChapterInfo[]>(() => comic.value?.chapterInfos ?? [])
 const checkedIds = ref<Set<number>>(new Set())
 const selectedIds = ref<Set<number>>(new Set())
 const selectionAreaRef = useTemplateRef('selectionAreaRef')
@@ -34,14 +36,14 @@ function clearCheckedAndSelected() {
 }
 
 watch(
-  () => store.pickedComic,
+  () => comic.value,
   () => {
     clearCheckedAndSelected()
   },
 )
 
 watchEffect(() => {
-  if (store.pickedComic === undefined) {
+  if (comic.value === undefined) {
     return
   }
 
@@ -143,7 +145,7 @@ async function showDropdown(e: MouseEvent) {
 }
 
 async function downloadCheckedChapters() {
-  if (store.pickedComic === undefined) {
+  if (comic.value === undefined) {
     return
   }
 
@@ -154,7 +156,8 @@ async function downloadCheckedChapters() {
     return
   }
 
-  await commands.createDownloadTasks(store.pickedComic, chapterIdsToDownload)
+  store.progressesPaneTabName="uncompleted"
+  await commands.createDownloadTasks(comic.value, chapterIdsToDownload)
 }
 
 function getChapterState(chapter: ChapterInfo): State {
@@ -203,31 +206,31 @@ const ChapterCheckbox = defineComponent({
             checkedIds.value.delete(props.chapter.chapterId)
           }
         }}
-        label={props.chapter.chapterTitle}
+        label={props.chapter.chapterTitle+(isDownloadedChapter(props.chapter)?' · 已下载':isDownloadingChapter(props.chapter)?' · 任务中':'')}
         disabled={!isChapterSelectable(props.chapter)}
       />
     )
   },
 })
+function selectAll(){chapterInfos.value.filter(isChapterSelectable).forEach(c=>checkedIds.value.add(c.chapterId))}
 </script>
 
 <template>
-  <div v-if="store.pickedComic !== undefined" class="flex-1 flex flex-col overflow-auto">
-    <div class="flex items-center select-none pt-2 gap-1 px-2">
-      <n-radio-group v-model:value="chapterPaneMode" size="small">
-        <n-radio-button value="download">下载</n-radio-button>
-        <n-radio-button value="export">导出</n-radio-button>
-      </n-radio-group>
-      <n-button class="ml-auto" size="small" @click="props.reload">刷新</n-button>
-      <n-button size="small" type="primary" @click="downloadCheckedChapters">下载勾选章节</n-button>
+  <div v-if="comic" class="flex-1 flex flex-col overflow-auto">
+    <div class="chapterBar">
+<h2>章节详情</h2>
+<div class="seg"><button :class="{active:chapterPaneMode==='download'}" @click="chapterPaneMode='download'">下载</button><button :class="{active:chapterPaneMode==='export'}" @click="chapterPaneMode='export'">导出</button></div>
+      <n-button class="ml-auto" size="small" @click="selectAll">全选可用</n-button>
+ <n-button size="small" @click="clearCheckedAndSelected">取消选择</n-button><small>已选 {{checkedIds.size}} 话</small>
+      <n-button size="small" type="primary" @click="downloadCheckedChapters">下载所选</n-button>
     </div>
 
     <SelectionArea ref="selectionAreaRef" :options="selectionOptions" @move="updateSelectedIds" @start="unselectAll" />
 
     <div
-      class="chapter-download-pane-selection-container box-border p-2 overflow-auto h-full"
+      :class="source" class="chapter-download-pane-selection-container box-border p-2 overflow-auto h-full"
       @contextmenu="showDropdown">
-      <div class="grid grid-cols-3 gap-1.5 w-full">
+      <div class="chapters">
         <ChapterCheckbox v-for="chapter in chapterInfos" :key="chapter.chapterId" :chapter="chapter" />
       </div>
     </div>

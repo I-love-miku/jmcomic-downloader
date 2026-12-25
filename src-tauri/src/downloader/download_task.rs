@@ -24,7 +24,6 @@ use crate::{
     },
     events::DownloadEvent,
     extensions::{AppHandleExt, EyreReportToMessage},
-    jm_client::IMAGE_DOMAIN,
     types::{ChapterInfo, Comic},
 };
 
@@ -231,7 +230,7 @@ impl DownloadTask {
         let cover_path = self.comic.get_cover_path().wrap_err("获取封面路径失败")?;
 
         let comic_id = self.comic.id;
-        let url = format!("https://cdn-msp3.18comic.vip/media/albums/{comic_id}.jpg");
+        let url = format!("https://{}/media/albums/{comic_id}.jpg", self.app.get_config().read().cover_host());
 
         let (img_data, _format) = self
             .app
@@ -323,13 +322,14 @@ impl DownloadTask {
             }
         };
 
+        let image_host = self.app.get_config().read().image_host().to_owned();
         let urls_with_block_num: Vec<(String, u32)> = chapter_resp_data
             .images
             .into_iter()
             .filter_map(|filename| {
                 let file_path = Path::new(&filename);
                 let ext = file_path.extension()?.to_str()?.to_lowercase();
-                let url = format!("https://{IMAGE_DOMAIN}/media/photos/{chapter_id}/{filename}");
+                let url = format!("https://{image_host}/media/photos/{chapter_id}/{filename}");
                 if ext == "gif" {
                     return Some((url, 0));
                 } else if ext != "webp" {

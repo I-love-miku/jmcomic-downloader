@@ -1,68 +1,21 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { ref } from 'vue'
 import { useStore } from '../../../store.ts'
-import { NCheckbox, NInput, NRadio, NRadioGroup, NTooltip, useMessage } from 'naive-ui'
+import { NSwitch, NInput, NTooltip } from 'naive-ui'
 
 const store = useStore()
 
-const message = useMessage()
+const formats=['Jpeg','Png','Webp'] as const
 
 const dirFmt = ref<string>(store.config?.dirFmt ?? '')
 
-watch([() => store.config?.apiDomainMode, () => store.config?.customApiDomain], () => {
-  message.warning('切换线路后可能需要重新登录')
-})
 </script>
 
 <template>
   <div v-if="store.config !== undefined" class="flex flex-col">
-    <span class="font-bold mt-2">下载格式</span>
-    <n-radio-group v-model:value="store.config.downloadFormat">
-      <n-tooltip placement="top" trigger="hover">
-        <template #trigger>
-          <n-radio value="Jpeg">jpg</n-radio>
-        </template>
-        1. 有损
-        <span class="text-red">(肉眼看不出)</span>
-        <br />
-        2. 文件体积小
-        <br />
-        4. 宽高的上限为65534
-        <span class="text-red">(某些条漫可能会超过这个上限导致报错)</span>
-        <br />
-        3. 编码速度最快
-        <br />
-      </n-tooltip>
-      <n-tooltip placement="top" trigger="hover">
-        <template #trigger>
-          <n-radio value="Png">png</n-radio>
-        </template>
-        1. 无损
-        <br />
-        2. 文件体积大
-        <span class="text-red">(约为jpg的5倍)</span>
-        <br />
-        3. 编码速度最慢
-        <br />
-      </n-tooltip>
-      <n-tooltip placement="top" trigger="hover">
-        <template #trigger>
-          <n-radio value="Webp">webp</n-radio>
-        </template>
-        1. 无损
-        <br />
-        2. 文件体积大
-        <span class="text-red">(约为jpg的4倍)</span>
-        <br />
-        3. 宽高的上限为16383
-        <span class="text-red">(某些条漫可能会超过这个上限导致报错)</span>
-        <br />
-        4. 编码速度较慢
-        <br />
-      </n-tooltip>
-    </n-radio-group>
-
-    <span class="font-bold mt-2">下载目录格式</span>
+    <div class="field">下载格式<div class="seg"><button v-for="fmt in formats" :key="fmt" :class="{active:store.config.downloadFormat===fmt}" @click="store.config.downloadFormat=fmt">{{fmt==='Jpeg'?'JPG':fmt==='Webp'?'WebP':'PNG'}}</button></div></div>
+ <div class="field">下载封面<n-switch v-model:value="store.config.shouldDownloadCover"/></div>
+ <div class="dirTemplate"><b>下载目录格式</b>
     <n-tooltip placement="top" trigger="hover" :width="550">
       <div>
         可以用斜杠
@@ -112,13 +65,12 @@ watch([() => store.config?.apiDomainMode, () => store.config?.customApiDomain], 
       <template #trigger>
         <n-input
           v-model:value="dirFmt"
-          size="small"
+          size="medium"
           @blur="store.config.dirFmt = dirFmt"
           @keydown.enter="store.config.dirFmt = dirFmt" />
       </template>
     </n-tooltip>
 
-    <span class="font-bold mt-2">其他</span>
-    <n-checkbox class="w-fit" v-model:checked="store.config.shouldDownloadCover">下载封面</n-checkbox>
+    </div>
   </div>
 </template>

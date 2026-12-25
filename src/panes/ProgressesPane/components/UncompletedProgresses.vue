@@ -18,7 +18,7 @@ import {
 const store = useStore()
 
 const selectionOptions: PartialSelectionOptions = {
-  selectables: '.selectable',
+  selectables: '.uncompleted-progresses-selection-container .selectable',
   features: { deselectOnBlur: true },
   boundaries: '.uncompleted-progresses-selection-container',
 }
@@ -59,6 +59,7 @@ function updateSelectedIds({
 }
 
 function unselectAll({ event, selection }: SelectionEvent) {
+  if ((event?.target as HTMLElement)?.closest?.("button"))return
   if (!event?.ctrlKey && !event?.metaKey) {
     selection.clearSelection()
     selectedIds.value.clear()
@@ -267,13 +268,16 @@ const UncompletedProgress = defineComponent({
         ]}
         onDblclick={onDoubleClick}
         onContextmenu={onContextMenu}>
-        <div class="grid grid-cols-[1fr_1fr]">
+        <div class="jobline">
+          <img loading="lazy" referrerpolicy="no-referrer" alt="" src={`https://${store.config?.coverDomain||'cdn-msp3.18comic.vip'}/media/albums/${props.p.comic.id}_3x4.jpg`} />
           <div class="text-ellipsis whitespace-nowrap overflow-hidden" title={props.p.comic.name}>
             {props.p.comic.name}
           </div>
           <div class="text-ellipsis whitespace-nowrap overflow-hidden" title={props.p.chapterInfo.chapterTitle}>
             {props.p.chapterInfo.chapterTitle}
           </div>
+          <button type="button" onClick={onDoubleClick} onDblclick={e=>e.stopPropagation()}>{props.p.state==='Failed'?'重试':props.p.state==='Paused'?'继续':'暂停'}</button>
+          <button type="button" onClick={()=>commands.deleteDownloadTask(props.p.chapterInfo.chapterId)} onDblclick={e=>e.stopPropagation()}>移除</button>
         </div>
         <div class={`flex items-center mt-1 ${colorClass.value}`}>
           <NIcon class={[colorClass.value, 'mr-2']} size={20}>
@@ -288,12 +292,32 @@ const UncompletedProgress = defineComponent({
     )
   },
 })
+function toggleAll(){
+ const wasSelected=selectedIds.value.size
+ selectionAreaRef.value?.selection?.clearSelection()
+ selectedIds.value.clear()
+ if(!wasSelected)for(const [id] of uncompletedProgresses.value)selectedIds.value.add(id)
+}
+async function batch(action:'pause'|'resume'|'remove'){
+ for(const id of [...selectedIds.value]){
+ const task=store.progresses.get(id)
+ if(!task)continue
+ if(action==='remove')await commands.deleteDownloadTask(id)
+ if(action==='pause'&&['Pending','Downloading'].includes(task.state))await commands.pauseDownloadTask(id)
+ if(action==='resume'&&task.state==='Paused')await commands.resumeDownloadTask(id)
+ }
+}
 </script>
 
 <template>
   <div class="uncompleted-progresses-selection-container h-full flex flex-col px-2" @contextmenu="showDropdown">
     <SelectionArea ref="selectionAreaRef" :options="selectionOptions" @move="updateSelectedIds" @start="unselectAll" />
-    <span class="ml-auto select-none">左键拖动进行框选，右键打开菜单，双击暂停/继续</span>
+    <div class="toolbar"><small>拖动框选 · 右键菜单 · 双击暂停或继续</small>
+<button @click="toggleAll">{{selectedIds.size?'取消选择':'全选'}}</button>
+<button :disabled="!selectedIds.size" @click="batch('pause')">暂停</button>
+<button :disabled="!selectedIds.size" @click="batch('resume')">继续</button>
+<button :disabled="!selectedIds.size" @click="batch('remove')">移除</button></div>
+<p v-if="!uncompletedProgresses.length" class="emptyTasks">暂无未完成任务</p>
     <div class="h-full select-none">
       <UncompletedProgress
         ref="selectableRefs"

@@ -4,7 +4,7 @@ import { commands, events } from '../../bindings.ts'
 import { open } from '@tauri-apps/plugin-dialog'
 import { PhFolderOpen, PhGearSix } from '@phosphor-icons/vue'
 import { useStore } from '../../store.ts'
-import SettingsDialog from '../../dialogs/SettingsDialog/SettingsDialog.vue'
+
 import UncompletedProgresses from './components/UncompletedProgresses.vue'
 import CompletedProgresses from './components/CompletedProgresses.vue'
 import { ProgressData } from '../../types.ts'
@@ -13,7 +13,7 @@ import { NButton, NIcon, NInput, NInputGroup, NInputGroupLabel, NTabPane, NTabs 
 
 const store = useStore()
 
-const settingsDialogShowing = ref<boolean>(false)
+
 
 const downloadSpeed = ref<string>('')
 
@@ -50,7 +50,7 @@ onMounted(async () => {
 
         if (state === 'Completed') {
           progressData.chapterInfo.isDownloaded = true
-          await syncPickedComic()
+          await syncPickedComic(progressData.comic.id)
           await syncComicInSearch(progressData)
           await syncComicInFavorite(progressData)
           await syncComicInWeekly(progressData)
@@ -88,18 +88,13 @@ onUnmounted(() => {
   unListenDownloadEvent?.()
 })
 
-async function syncPickedComic() {
-  if (store.pickedComic === undefined) {
-    return
-  }
-  const result = await commands.getSyncedComic(store.pickedComic)
-  if (result.status === 'error') {
-    console.error(result.error)
-    return
-  }
-  Object.assign(store.pickedComic, result.data)
+async function syncPickedComic(id:number){
+ for(const comic of Object.values(store.details)){
+ if(comic?.id!==id)continue
+ const r=await commands.getSyncedComic(comic)
+ if(r.status==='ok')Object.assign(comic,r.data)
+ }
 }
-
 async function syncComicInSearch(progressData: ProgressData) {
   if (store.searchResult === undefined) {
     return
@@ -174,11 +169,11 @@ async function selectDownloadDir() {
 
 <template>
   <div v-if="store.config !== undefined" class="flex flex-col flex-1 overflow-auto">
-    <div class="flex gap-1 box-border px-2 pt-2.5">
+    <div class="taskTools">
       <n-input-group class="">
-        <n-input-group-label size="small">下载目录</n-input-group-label>
-        <n-input v-model:value="store.config.downloadDir" size="small" readonly @click="selectDownloadDir" />
-        <n-button class="w-10" size="small" @click="showDownloadDirInFileManager">
+        <n-input-group-label size="medium">下载目录</n-input-group-label>
+        <n-input v-model:value="store.config.downloadDir" size="medium" readonly @click="selectDownloadDir" />
+        <n-button class="w-10" size="medium" @click="showDownloadDirInFileManager">
           <template #icon>
             <n-icon size="20">
               <PhFolderOpen />
@@ -186,7 +181,7 @@ async function selectDownloadDir() {
           </template>
         </n-button>
       </n-input-group>
-      <n-button size="small" @click="settingsDialogShowing = true">
+      <n-button size="medium" @click="store.currentTabName='settings'">
         <template #icon>
           <n-icon size="20">
             <PhGearSix />
@@ -195,7 +190,7 @@ async function selectDownloadDir() {
         配置
       </n-button>
     </div>
-    <n-tabs class="h-full overflow-auto" v-model:value="store.progressesPaneTabName" type="line" size="small">
+    <n-tabs class="h-full overflow-auto" v-model:value="store.progressesPaneTabName" type="line" size="medium">
       <n-tab-pane class="h-full p-0! overflow-auto" name="uncompleted" tab="未完成">
         <UncompletedProgresses />
       </n-tab-pane>
@@ -207,9 +202,9 @@ async function selectDownloadDir() {
       </n-tab-pane>
 
       <template #suffix>
-        <span class="whitespace-nowrap text-ellipsis overflow-hidden">{{ downloadSpeed }}</span>
+        <span class="speed"><b>↓</b> {{ downloadSpeed || '0.00 MB/s' }}</span>
       </template>
     </n-tabs>
-    <SettingsDialog v-model:showing="settingsDialogShowing" />
+
   </div>
 </template>

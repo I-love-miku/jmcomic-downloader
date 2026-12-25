@@ -40,6 +40,7 @@ pub fn run() {
         .commands(tauri_specta::collect_commands![
             greet,
             get_config,
+            probe_image_host,
             save_config,
             login,
             search,

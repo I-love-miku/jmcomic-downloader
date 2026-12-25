@@ -1,122 +1,92 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { commands, SearchSort } from '../bindings.ts'
-import { NButton, NIcon, NInputGroup, NPagination, NSelect, SelectProps, useMessage } from 'naive-ui'
+import { ref, computed, onUnmounted } from 'vue'
+import { NSelect,NPagination, useMessage } from 'naive-ui'
+import { PhBookOpen, PhMagnifyingGlass } from '@phosphor-icons/vue'
+import { commands, type SearchSort } from '../bindings'
+import { useStore } from '../store'
 import ComicCard from '../components/ComicCard.vue'
-import FloatLabelInput from '../components/FloatLabelInput.vue'
-import { PhMagnifyingGlass } from '@phosphor-icons/vue'
-import { useStore } from '../store.ts'
-
-const store = useStore()
-
-const message = useMessage()
-
-const sortOptions: SelectProps['options'] = [
-  { label: '最新', value: 'Latest' },
-  { label: '最多点击', value: 'View' },
-  { label: '最多图片', value: 'Picture' },
-  { label: '最多爱心', value: 'Like' },
-]
-
-const searchInput = ref<string>('')
-const searching = ref<boolean>(false)
-const sortSelected = ref<SearchSort>('Latest')
-const searchPage = ref<number>(1)
-
-const searchPageCount = computed(() => {
-  const PAGE_SIZE = 80
-  if (store.searchResult === undefined) {
-    return 0
-  }
-  const total = store.searchResult.total
-  return Math.ceil(total / PAGE_SIZE)
-})
-
-async function search(keyword: string, page: number, sort: SearchSort) {
-  if (searching.value) {
-    message.warning('有搜索正在进行，请稍后再试')
-    return
-  }
-
-  searching.value = true
-  console.log(keyword, page, sort)
-  searchPage.value = page
-
-  const result = await commands.search(keyword, page, sort)
-  if (result.status === 'error') {
-    console.error(result.error)
-    searching.value = false
-    return
-  }
-  const searchResultVariant = result.data
-  if ('SearchResult' in searchResultVariant) {
-    const respData = searchResultVariant.SearchResult
-    if (respData.content.length === 0) {
-      message.warning('什么都没有搜到，请尝试其他关键词')
-      searching.value = false
+const store = useStore(),
+  msg = useMessage(),
+  input = ref<HTMLInputElement>(),
+  page = ref(1),
+  sort = ref<SearchSort>('Latest'),
+  busy = ref(false),
+  category = ref(''),
+  grid = ref<HTMLElement>()
+const categories = computed(() => [
+  ...new Set(store.searchResult?.content.map((x) => x.category.title).filter(Boolean)),
+])
+const items = computed(() =>
+  store.searchResult?.content.filter((x) => !category.value || x.category.title === category.value),
+)
+let serial = 0
+onUnmounted(() => serial++)
+async function run(text: string, n = 1) {
+  const term = text.trim()
+  if (!term) return
+  const id = ++serial
+  busy.value = true
+  try {
+    const r = await commands.search(term, n, sort.value)
+    if (serial !== id) return
+    if (r.status === 'error') {
+      msg.error('搜索失败，请检查网络设置与日志')
       return
     }
-    store.searchResult = respData
-    console.log(respData)
-  } else if ('Comic' in searchResultVariant) {
-    const comic = searchResultVariant.Comic
-    store.pickedComic = comic
-    console.log(comic)
-    store.currentTabName = 'chapter'
+    store.details.search = undefined
+    store.keyword = term
+    page.value = n
+    category.value = ''
+    if ('Comic' in r.data) {
+      store.searchResult = undefined
+      store.details.search = r.data.Comic
+    } else store.searchResult = r.data.SearchResult
+    if (grid.value) grid.value.scrollTop = 0
+  } finally {
+    if (serial === id) busy.value = false
   }
-
-  searching.value = false
 }
+function changeSort(value:SearchSort){sort.value=value;run(store.keyword)}
+defineExpose({ run, focus: () => input.value?.focus() })
 </script>
-
 <template>
-  <div class="h-full flex flex-col gap-2">
-    <n-input-group class="box-border px-2 pt-2">
-      <FloatLabelInput
-        label="关键词(jm号也可以)"
-        size="small"
-        v-model:value="searchInput"
-        clearable
-        @keydown.enter="search(searchInput.trim(), 1, sortSelected)" />
-      <n-select
-        class="w-45%"
-        v-model:value="sortSelected"
-        :options="sortOptions"
-        :show-checkmark="false"
-        size="small"
-        @update-value="search(searchInput.trim(), 1, $event)" />
-      <n-button
-        :loading="searching"
-        type="primary"
-        size="small"
-        class="w-15%"
-        @click="search(searchInput.trim(), 1, sortSelected)">
-        <template #icon>
-          <n-icon size="22">
-            <PhMagnifyingGlass />
-          </n-icon>
-        </template>
-      </n-button>
-    </n-input-group>
-
-    <div v-if="store.searchResult !== undefined" class="flex flex-col gap-row-2 overflow-auto box-border px-2">
-      <ComicCard
-        v-for="comicInSearch in store.searchResult.content"
-        :key="comicInSearch.id"
-        :comic-id="comicInSearch.id"
-        :comic-title="comicInSearch.name"
-        :comic-author="comicInSearch.author"
-        :comic-category="comicInSearch.category"
-        :comic-category-sub="comicInSearch.categorySub"
-        :comic-downloaded="comicInSearch.isDownloaded"
-        :comic-download-dir="comicInSearch.comicDownloadDir" />
+  <div v-if="!store.searchResult" class="landing">
+    <div class="art">
+      <PhBookOpen />
+      <PhMagnifyingGlass />
     </div>
-
-    <n-pagination
-      v-if="searchPageCount > 0"
-      class="box-border p-2 pt-0 mt-auto"
-      :page-count="searchPageCount"
-      :page="searchPage"
-      @update:page="search(searchInput.trim(), $event, sortSelected)" />
+    <h1>漫画搜索</h1>
+    <p>输入漫画名称、作者或 JM 编号</p>
+    <form @submit.prevent="run(store.keyword)">
+      <PhMagnifyingGlass />
+      <input ref="input" v-model="store.keyword" placeholder="搜索漫画、作者或编号" type="search" />
+      <button :disabled="busy">{{ busy ? '搜索中…' : '搜索' }}</button>
+    </form>
   </div>
+  <template v-else>
+    <div class="toolbar">
+<n-select style="width:180px" v-model:value="category" :options="[{label:'本页全部分类',value:''},...categories.map(c=>({label:c||'',value:c||''}))]"/>
+      <small>{{ busy ? '搜索中…' : store.searchResult.total + ' 个结果' }}</small>
+      <n-select style="width:150px" v-model:value="sort" :options="[{label:'最新',value:'Latest'},{label:'最多点击',value:'View'},{label:'最多图片',value:'Picture'},{label:'最多爱心',value:'Like'}]" @update:value="changeSort"/>
+    </div>
+    <div class="shelf" ref="grid" :class="{ compact: store.list }">
+      <ComicCard
+        v-for="c in items"
+        :key="c.id"
+        source="search"
+        :comic-id="c.id"
+        :comic-title="c.name"
+        :comic-author="c.author"
+        :comic-category="c.category"
+        :comic-category-sub="c.categorySub"
+        :comic-downloaded="c.isDownloaded"
+        :comic-download-dir="c.comicDownloadDir" />
+      <p v-if="!items?.length">没有匹配的漫画</p>
+    </div>
+    <n-pagination
+      v-if="store.searchResult.total > 80"
+      :page-count="Math.ceil(store.searchResult.total / 80)"
+      :page="page"
+      @update:page="run(store.keyword, $event)" />
+  </template>
 </template>

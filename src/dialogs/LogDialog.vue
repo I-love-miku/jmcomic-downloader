@@ -3,10 +3,10 @@ import { commands, events, JsonValue, LogLevel, LogMetadata } from '../bindings.
 import {
   NButton,
   NCheckbox,
-  NDialog,
+
   NInput,
   NInputGroup,
-  NModal,
+
   NSelect,
   NTag,
   useNotification,
@@ -132,7 +132,7 @@ onMounted(async () => {
       description: () => (
         <>
           <div>
-            点击右上角的 <span class="bg-gray-2 px-1">日志</span> 按钮
+            点击左侧的 <span class="bg-gray-2 px-1">日志</span> 按钮
           </div>
           <div>
             里边有 <span class="bg-gray-2 px-1">打开日志目录</span> 按钮
@@ -163,6 +163,8 @@ watch(showing, async () => {
   }
 })
 
+const lastNotice = new Map<string,number>()
+let lastPopup = 0
 let unListenLogEvent: () => void | undefined
 onMounted(() => {
   events.logEvent
@@ -174,11 +176,16 @@ onMounted(() => {
       triggerRef(liveLogRecords)
 
       if (logRecord.level === 'ERROR') {
-        notification.error({
-          title: (logRecord.fields['err_title'] as string) || 'Error',
-          description: (logRecord.fields['message'] as string) || 'Unknown Error',
-          duration: 0,
-        })
+        const title=String(logRecord.fields.err_title||'操作失败').slice(0,48)
+        const now=Date.now()
+        if(now-lastPopup<2500 || now-(lastNotice.get(title)||0)<15000)return
+        lastPopup=now
+        for(const [k,time] of lastNotice)if(now-time>15000)lastNotice.delete(k)
+        lastNotice.set(title,now)
+        const raw=String(logRecord.fields.message||'')
+        const description=/下载图片|图片下载/.test(title)?'图片请求失败，请检查网络设置中的漫画图片下载地址。':
+        /封面/.test(title)?'请检查封面下载地址。':/html|JmResp|API 线路/i.test(raw)?'接口响应异常，请检查 API 线路。':'请在日志中查看详情。'
+        notification.error({title,description,duration:5500})
       }
     })
     .then((unListenFn) => {
@@ -433,9 +440,7 @@ const LogRecordComponent = defineComponent({
 </script>
 
 <template>
-  <n-modal v-model:show="showing" v-if="store.config !== undefined">
-    <n-dialog :showIcon="false" @close="showing = false" style="width: 95%">
-      <template #header>
+<div class="logPage" v-if="store.config">
         <div class="text-lg font-bold flex items-center gap-2">
           <span v-if="viewMode === 'live'">📡 实时日志</span>
           <span v-else>
@@ -445,10 +450,8 @@ const LogRecordComponent = defineComponent({
             </n-tag>
           </span>
         </div>
-      </template>
-
-      <div class="mb-2 flex flex-wrap">
-        <n-input-group class="flex-1 mr-4">
+      <div class="logTools">
+        <n-input-group class="flex-1">
           <n-input v-model:value="filterText" placeholder="关键词过滤..." clearable />
           <n-select v-model:value="selectedLevel" :options="logLevelOptions" style="width: 120px" />
         </n-input-group>
@@ -460,7 +463,7 @@ const LogRecordComponent = defineComponent({
         <n-button type="primary" @click="openLogFile">打开日志文件</n-button>
       </div>
 
-      <div class="relative h-[calc(100vh-250px)]!">
+      <div class="relative logBody">
         <VList
           ref="vListRef"
           class="h-full overflow-hidden bg-gray-950 text-sm"
@@ -491,9 +494,9 @@ const LogRecordComponent = defineComponent({
         </div>
       </div>
 
-      <div class="pt-2 flex flex-wrap items-center">
+      <div class="logFoot">
         <n-checkbox v-model:checked="store.config.enableFileLogger">输出文件日志</n-checkbox>
-        <n-button class="ml-2" size="small" @click="showLogsDirInFileManager">打开日志目录</n-button>
+        <n-button class="ml-2" @click="showLogsDirInFileManager">打开日志目录</n-button>
         <n-tag class="ml-1" size="small" :bordered="false">
           {{ formatedLogsDirSize }}
         </n-tag>
@@ -502,12 +505,10 @@ const LogRecordComponent = defineComponent({
           v-if="viewMode === 'live'"
           ghost
           class="ml-auto"
-          size="small"
           type="error"
           @click="clearLiveLogRecords">
           清空实时日志
         </n-button>
       </div>
-    </n-dialog>
-  </n-modal>
+</div>
 </template>

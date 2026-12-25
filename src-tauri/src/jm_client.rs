@@ -28,7 +28,8 @@ use crate::responses::{
 use crate::types::{FavoriteSort, ProxyMode, SearchSort};
 use crate::utils;
 
-pub const IMAGE_DOMAIN: &str = "cdn-msp2.jmapiproxy2.cc";
+pub const IMAGE_DOMAIN: &str = "cdn-msp2.jmdanjonproxy.vip";
+const IMAGE_HOSTS: [&str; 4] = [IMAGE_DOMAIN, "cdn-msp.jmapiproxy3.cc", "cdn-msp2.jmapiproxy3.cc", "cdn-msp.jmdanjonproxy.xyz"];
 
 const APP_TOKEN_SECRET: &str = "18comicAPP";
 const APP_TOKEN_SECRET_2: &str = "18comicAPPContent";
@@ -90,6 +91,16 @@ impl JmClient {
         }
     }
 
+    pub async fn probe_image_host(&self, host: &str) -> bool {
+        if host.is_empty() || !crate::config::valid_host(host) {
+            return false;
+        }
+        let client = self.img_client.read().clone();
+        let request = client.head(format!("https://{host}/"));
+        matches!(tokio::time::timeout(Duration::from_secs(8), request.send()).await,
+            Ok(Ok(response)) if response.url().host_str() == Some(host) && !response.status().is_server_error())
+    }
+
     pub fn reload_client(&self) {
         let api_client = create_api_client(&self.app, &self.api_jar);
         *self.api_client.write() = api_client;
@@ -104,7 +115,7 @@ impl JmClient {
         query: Option<serde_json::Value>,
         form: Option<serde_json::Value>,
         ts: u64,
-    ) -> eyre::Result<reqwest::Response> {
+    ) -> eyre::Result<(StatusCode, String)> {
         let tokenparam = format!("{ts},{APP_VERSION}");
         let token = if path == ApiPath::GetScrambleId {
             utils::md5_hex(&format!("{ts}{APP_TOKEN_SECRET_2}"))
@@ -113,28 +124,42 @@ impl JmClient {
         };
 
         let api_domain = self.app.get_config().read().get_api_domain();
-        let path = path.as_str();
-        let request = self
-            .api_client
-            .read()
-            .request(method, format!("https://{api_domain}{path}").as_str())
-            .header("token", token)
-            .header("tokenparam", tokenparam)
-            .header("user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36");
-
-        let http_resp = match form {
-            Some(payload) => request.query(&query).form(&payload).send().await,
-            None => request.query(&query).send().await,
+        // Never forward login forms or private account queries to fallback hosts.
+        let public = matches!(path, ApiPath::Search | ApiPath::GetWeeklyInfo | ApiPath::GetWeekly | ApiPath::GetComic | ApiPath::GetChapter | ApiPath::GetScrambleId);
+        let mut hosts = vec![api_domain.as_str()];
+        if public && form.is_none() && crate::config::API_HOSTS.contains(&api_domain.as_str()) {
+            hosts.extend(crate::config::API_HOSTS.iter().copied().filter(|h| *h != api_domain));
         }
-        .map_err(|e| {
-            if e.is_timeout() {
-                eyre::Report::from(e).wrap_err("连接超时，请使用代理或换条线路重试")
-            } else {
-                eyre::Report::from(e)
+        let client = self.api_client.read().clone();
+        let mut last = eyre!("线路不可用");
+        for host in hosts {
+            let request = client.request(method.clone(), format!("https://{host}{}", path.as_str()))
+                .header("token", &token)
+                .header("tokenparam", &tokenparam)
+                .header("user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36")
+                .query(&query);
+            let request = if let Some(payload) = &form { request.form(payload) } else { request };
+            match tokio::time::timeout(std::time::Duration::from_secs(15), request.send()).await {
+                Ok(Ok(response)) => {
+                    let status = response.status();
+                    if status == StatusCode::OK {
+                        if let Ok(Ok(body)) = tokio::time::timeout(std::time::Duration::from_secs(15), response.text()).await {
+                            let valid = if path == ApiPath::GetScrambleId {
+                                !body.is_empty() && !body.contains("This domain is for sale")
+                            } else {
+                                serde_json::from_str::<JmResp>(&body).is_ok()
+                            };
+                            if valid { return Ok((status,body)); }
+                        }
+                    }
+                    last = eyre!("线路 {host} 返回异常 HTTP {status}，请检查 API 线路");
+                }
+                Ok(Err(err)) => last = eyre!("线路 {host} 连接失败：{err}"),
+                Err(_) => last = eyre!("线路 {host} 超时"),
             }
-        })?;
-
-        Ok(http_resp)
+            tracing::warn!("{last}");
+        }
+        Err(last)
     }
 
     async fn jm_get(
@@ -142,7 +167,7 @@ impl JmClient {
         path: ApiPath,
         query: Option<serde_json::Value>,
         ts: u64,
-    ) -> eyre::Result<reqwest::Response> {
+    ) -> eyre::Result<(StatusCode, String)> {
         self.jm_request(reqwest::Method::GET, path, query, None, ts)
             .await
     }
@@ -153,7 +178,7 @@ impl JmClient {
         query: Option<serde_json::Value>,
         payload: Option<serde_json::Value>,
         ts: u64,
-    ) -> eyre::Result<reqwest::Response> {
+    ) -> eyre::Result<(StatusCode, String)> {
         self.jm_request(reqwest::Method::POST, path, query, payload, ts)
             .await
     }
@@ -172,8 +197,7 @@ impl JmClient {
         // 发送登录请求
         let http_resp = self.jm_post(ApiPath::Login, None, Some(form), ts).await?;
         // 检查http响应状态码
-        let status = http_resp.status();
-        let body = http_resp.text().await?;
+        let (status,body) = http_resp;
         if status != reqwest::StatusCode::OK {
             return Err(eyre!(
                 "使用账号密码登录失败，预料之外的状态码({status}): {body}"
@@ -181,7 +205,7 @@ impl JmClient {
         }
         // 尝试将body解析为JmResp
         let jm_resp = serde_json::from_str::<JmResp>(&body)
-            .wrap_err(format!("将body解析为JmResp失败: {body}"))?;
+            .wrap_err("接口返回格式异常，请检查 API 线路")?;
         // 检查JmResp的code字段
         if jm_resp.code != 200 {
             return Err(eyre!("使用账号密码登录失败，预料之外的code: {jm_resp:?}"));
@@ -209,8 +233,7 @@ impl JmClient {
             .jm_post(ApiPath::GetUserProfile, None, None, ts)
             .await?;
         // 检查http响应状态码
-        let status = http_resp.status();
-        let body = http_resp.text().await?;
+        let (status,body) = http_resp;
         if status == reqwest::StatusCode::UNAUTHORIZED {
             return Err(eyre!("获取用户信息失败，Cookie无效或已过期，请重新登录"));
         } else if status != reqwest::StatusCode::OK {
@@ -220,7 +243,7 @@ impl JmClient {
         }
         // 尝试将body解析为JmResp
         let jm_resp = serde_json::from_str::<JmResp>(&body)
-            .wrap_err(format!("将body解析为JmResp失败: {body}"))?;
+            .wrap_err("接口返回格式异常，请检查 API 线路")?;
         // 检查JmResp的code字段
         if jm_resp.code != 200 {
             return Err(eyre!("获取用户信息失败，预料之外的code: {jm_resp:?}"));
@@ -262,14 +285,13 @@ impl JmClient {
         // 发送搜索请求
         let http_resp = self.jm_get(ApiPath::Search, Some(query), ts).await?;
         // 检查http响应状态码
-        let status = http_resp.status();
-        let body = http_resp.text().await?;
+        let (status,body) = http_resp;
         if status != reqwest::StatusCode::OK {
             return Err(eyre!("搜索失败，预料之外的状态码({status}): {body}"));
         }
         // 尝试将body解析为JmResp
         let jm_resp = serde_json::from_str::<JmResp>(&body)
-            .wrap_err(format!("将body解析为JmResp失败: {body}"))?;
+            .wrap_err("接口返回格式异常，请检查 API 线路")?;
         // 检查JmResp的code字段
         if jm_resp.code != 200 {
             return Err(eyre!("搜索失败，预料之外的code: {jm_resp:?}"));
@@ -302,14 +324,13 @@ impl JmClient {
         // 发送获取漫画请求
         let http_resp = self.jm_get(ApiPath::GetComic, Some(query), ts).await?;
         // 检查http响应状态码
-        let status = http_resp.status();
-        let body = http_resp.text().await?;
+        let (status,body) = http_resp;
         if status != reqwest::StatusCode::OK {
             return Err(eyre!("获取漫画失败，预料之外的状态码({status}): {body}"));
         }
         // 尝试将body解析为JmResp
         let jm_resp = serde_json::from_str::<JmResp>(&body)
-            .wrap_err(format!("将body解析为JmResp失败: {body}"))?;
+            .wrap_err("接口返回格式异常，请检查 API 线路")?;
         // 检查JmResp的code字段
         if jm_resp.code != 200 {
             return Err(eyre!("获取漫画失败，预料之外的code: {jm_resp:?}"));
@@ -335,14 +356,13 @@ impl JmClient {
         // 发送获取章节请求
         let http_resp = self.jm_get(ApiPath::GetChapter, Some(query), ts).await?;
         // 检查http响应状态码
-        let status = http_resp.status();
-        let body = http_resp.text().await?;
+        let (status,body) = http_resp;
         if status != reqwest::StatusCode::OK {
             return Err(eyre!("获取章节失败，预料之外的状态码({status}): {body}"));
         }
         // 尝试将body解析为JmResp
         let jm_resp = serde_json::from_str::<JmResp>(&body)
-            .wrap_err(format!("将body解析为JmResp失败: {body}"))?;
+            .wrap_err("接口返回格式异常，请检查 API 线路")?;
         // 检查JmResp的code字段
         if jm_resp.code != 200 {
             return Err(eyre!("获取章节失败，预料之外的code: {jm_resp:?}"));
@@ -375,8 +395,7 @@ impl JmClient {
         // 发送获取scramble_id请求
         let http_resp = self.jm_get(ApiPath::GetScrambleId, Some(query), ts).await?;
         // 检查http响应状态码
-        let status = http_resp.status();
-        let body = http_resp.text().await?;
+        let (status,body) = http_resp;
         if status != reqwest::StatusCode::OK {
             return Err(eyre!(
                 "获取scramble_id失败，预料之外的状态码({status}): {body}"
@@ -414,14 +433,13 @@ impl JmClient {
             .jm_get(ApiPath::GetFavoriteFolder, Some(query), ts)
             .await?;
         // 检查http响应状态码
-        let status = http_resp.status();
-        let body = http_resp.text().await?;
+        let (status,body) = http_resp;
         if status != reqwest::StatusCode::OK {
             return Err(eyre!("获取收藏夹失败，预料之外的状态码({status}): {body}"));
         }
         // 尝试将body解析为JmResp
         let jm_resp = serde_json::from_str::<JmResp>(&body)
-            .wrap_err(format!("将body解析为JmResp失败: {body}"))?;
+            .wrap_err("接口返回格式异常，请检查 API 线路")?;
         // 检查JmResp的code字段
         if jm_resp.code != 200 {
             return Err(eyre!("获取收藏夹失败，预料之外的code: {jm_resp:?}"));
@@ -445,8 +463,7 @@ impl JmClient {
         let ts = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
         let http_resp = self.jm_get(ApiPath::GetWeeklyInfo, None, ts).await?;
         // 检查http响应状态码
-        let status = http_resp.status();
-        let body = http_resp.text().await?;
+        let (status,body) = http_resp;
         if status != reqwest::StatusCode::OK {
             return Err(eyre!(
                 "获取每周必看信息失败，预料之外的状态码({status}): {body}"
@@ -454,7 +471,7 @@ impl JmClient {
         }
         // 尝试将body解析为JmResp
         let jm_resp = serde_json::from_str::<JmResp>(&body)
-            .wrap_err(format!("将body解析为JmResp失败: {body}"))?;
+            .wrap_err("接口返回格式异常，请检查 API 线路")?;
         // 检查JmResp的code字段
         if jm_resp.code != 200 {
             return Err(eyre!("获取每周必看信息失败，预料之外的code: {jm_resp:?}"));
@@ -489,8 +506,7 @@ impl JmClient {
         });
         let http_resp = self.jm_get(ApiPath::GetWeekly, Some(query), ts).await?;
         // 检查http响应状态码
-        let status = http_resp.status();
-        let body = http_resp.text().await?;
+        let (status,body) = http_resp;
         if status != reqwest::StatusCode::OK {
             return Err(eyre!(
                 "获取每周必看信息失败，预料之外的状态码({status}): {body}"
@@ -498,7 +514,7 @@ impl JmClient {
         }
         // 尝试将body解析为JmResp
         let jm_resp = serde_json::from_str::<JmResp>(&body)
-            .wrap_err(format!("将body解析为JmResp失败: {body}"))?;
+            .wrap_err("接口返回格式异常，请检查 API 线路")?;
         // 检查JmResp的code字段
         if jm_resp.code != 200 {
             return Err(eyre!("获取每周必看信息失败，预料之外的code: {jm_resp:?}"));
@@ -527,8 +543,7 @@ impl JmClient {
             .jm_post(ApiPath::GetFavoriteFolder, None, Some(form), ts)
             .await?;
         // 检查http响应状态码
-        let status = http_resp.status();
-        let body = http_resp.text().await?;
+        let (status,body) = http_resp;
         if status != reqwest::StatusCode::OK {
             return Err(eyre!(
                 "收藏/取消收藏 失败，预料之外的状态码({status}): {body}"
@@ -536,7 +551,7 @@ impl JmClient {
         }
         // 尝试将body解析为JmResp
         let jm_resp = serde_json::from_str::<JmResp>(&body)
-            .wrap_err(format!("将body解析为JmResp失败: {body}"))?;
+            .wrap_err("接口返回格式异常，请检查 API 线路")?;
         // 检查JmResp的code字段
         if jm_resp.code != 200 {
             return Err(eyre!("收藏/取消收藏 失败，预料之外的code: {jm_resp:?}"));
@@ -557,6 +572,27 @@ impl JmClient {
 
     #[instrument(level = "error", skip_all, fields(url = url))]
     pub async fn get_img_data_and_format(&self, url: &str) -> eyre::Result<(Bytes, ImageFormat)> {
+        let parsed = reqwest::Url::parse(url)?;
+        let host = parsed.host_str().unwrap_or_default();
+        let mut hosts = vec![host];
+        if parsed.path().starts_with("/media/photos/") && IMAGE_HOSTS.contains(&host) {
+            hosts.extend(IMAGE_HOSTS.iter().copied().filter(|h| *h != host));
+        }
+        let mut last = eyre!("图片线路不可用");
+        for candidate in hosts {
+            let mut target = parsed.clone();
+            target.set_host(Some(candidate))?;
+            match tokio::time::timeout(std::time::Duration::from_secs(30), self.fetch_image(target.as_str())).await {
+                Ok(Ok(data)) => return Ok(data),
+                Ok(Err(err)) => last = err,
+                Err(_) => last = eyre!("图片服务器 {candidate} 超时"),
+            }
+            tracing::warn!("图片线路 {candidate} 请求失败：{last}");
+        }
+        Err(last)
+    }
+
+    async fn fetch_image(&self, url: &str) -> eyre::Result<(Bytes, ImageFormat)> {
         let request = self
             .img_client
             .read()
@@ -566,8 +602,7 @@ impl JmClient {
 
         let status = http_resp.status();
         if status != StatusCode::OK {
-            let text = http_resp.text().await?;
-            let err = eyre!("下载图片失败，预料之外的状态码: {text}");
+            let err = eyre!("下载图片失败 HTTP {status}，地址 {url}");
             return Err(err);
         }
 
@@ -582,8 +617,7 @@ impl JmClient {
             let http_resp = request.send().await?;
             let status = http_resp.status();
             if status != StatusCode::OK {
-                let text = http_resp.text().await?;
-                let err = eyre!("下载图片失败，预料之外的状态码: {text}");
+                let err = eyre!("下载图片失败 HTTP {status}，地址 {url}");
                 return Err(err);
             }
 

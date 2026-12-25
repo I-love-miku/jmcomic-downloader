@@ -24,7 +24,7 @@ export interface ProgressData {
 
 const store = useStore()
 const selectionOptions: PartialSelectionOptions = {
-  selectables: '.selectable',
+  selectables: '.export-progresses-selection-container .selectable',
   features: { deselectOnBlur: true },
   boundaries: '.export-progresses-selection-container',
 }
@@ -44,7 +44,7 @@ watchEffect(() => {
 })
 
 async function syncPickedAndDownloadedComic(comicId: number) {
-  const pickedComic = store.pickedComic?.id === comicId ? store.pickedComic : undefined
+  const pickedComic = Object.values(store.details).find(c=>c?.id===comicId)
   const downloadedComic = store.downloadedComics.find((comic) => comic.id === comicId)
 
   if (pickedComic === undefined && downloadedComic === undefined) {
@@ -62,7 +62,7 @@ async function syncPickedAndDownloadedComic(comicId: number) {
   }
 
   if (pickedComic !== undefined) {
-    Object.assign(pickedComic, result.data)
+    for(const c of Object.values(store.details))if(c?.id===comicId)Object.assign(c,result.data)
   }
   if (downloadedComic !== undefined) {
     Object.assign(downloadedComic, result.data)
@@ -380,9 +380,10 @@ const ExportProgress = defineComponent({
     <SelectionArea :options="selectionOptions" @move="updateSelectedIds" @start="unselectAll" />
     <div class="flex flex-col">
       <div class="flex">
-        <span class="ml-auto animate-pulse text-red">左键拖动进行框选，右键打开菜单</span>
+        <span class="ml-auto text-gray">左键拖动进行框选，右键打开菜单</span>
       </div>
 
+      <p v-if="!progresses.size" class="emptyTasks">暂无导出任务</p>
       <ExportProgress v-for="[uuid, p] in progresses" :key="uuid" :p="p" :uuid="uuid" />
     </div>
 

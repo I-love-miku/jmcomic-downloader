@@ -5,11 +5,11 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, Manager};
 
-const API_DOMAIN_1: &str = "www.cdnzack.cc";
-const API_DOMAIN_2: &str = "www.cdnhth.cc";
-const API_DOMAIN_3: &str = "www.cdnhth.net";
-const API_DOMAIN_4: &str = "www.cdnbea.net";
-const API_DOMAIN_5: &str = "www.cdn-mspjmapiproxy.xyz";
+const API_DOMAIN_1: &str = "www.cdnutc.cc";
+const API_DOMAIN_2: &str = "www.cdngwc.net";
+const API_DOMAIN_3: &str = "www.cdngwc.club";
+const API_DOMAIN_4: &str = "www.cdnutc.me";
+pub const API_HOSTS: [&str; 4] = [API_DOMAIN_1, API_DOMAIN_2, API_DOMAIN_3, API_DOMAIN_4];
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -32,6 +32,10 @@ pub struct Config {
     pub update_downloaded_comics_interval_sec: u64,
     pub api_domain_mode: ApiDomainMode,
     pub custom_api_domain: String,
+    #[serde(default)]
+    pub image_domain: String,
+    #[serde(default)]
+    pub cover_domain: String,
     pub should_download_cover: bool,
     pub create_pdf_concurrency: usize,
     pub enable_merge_pdf: bool,
@@ -39,12 +43,31 @@ pub struct Config {
     pub export_skip_mode: ExportSkipMode,
 }
 
+pub fn valid_host(host: &str) -> bool {
+    host.is_empty() || (host.len() <= 253 && host.contains('.') &&
+        host.split('.').all(|part| !part.is_empty() && part.len() <= 63 &&
+            !part.starts_with('-') && !part.ends_with('-') &&
+            part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')))
+}
+
 impl Config {
+    pub fn image_host(&self) -> &str {
+        if self.image_domain.is_empty() || !valid_host(&self.image_domain) {
+            crate::jm_client::IMAGE_DOMAIN
+        } else { &self.image_domain }
+    }
+
+    pub fn cover_host(&self) -> &str {
+        if self.cover_domain.is_empty() || !valid_host(&self.cover_domain) {
+            "cdn-msp3.18comic.vip"
+        } else { &self.cover_domain }
+    }
+
     pub fn new(app: &AppHandle) -> eyre::Result<Self> {
         let app_data_dir = app.path().app_data_dir()?;
         let config_path = app_data_dir.join("config.json");
 
-        let config = if config_path.exists() {
+        let mut config = if config_path.exists() {
             let config_string = std::fs::read_to_string(config_path)?;
             match serde_json::from_str(&config_string) {
                 // 如果能够直接解析为Config，则直接返回
@@ -56,6 +79,13 @@ impl Config {
         } else {
             Config::default(&app_data_dir)
         };
+        if config.custom_api_domain == "www.cdnhth.cc" || config.api_domain_mode == ApiDomainMode::Domain5 {
+            config.api_domain_mode = ApiDomainMode::Domain1;
+            config.custom_api_domain = API_DOMAIN_1.into();
+        }
+        if config.image_domain == "cdn-msp2.jmapiproxy2.cc" {
+            config.image_domain.clear();
+        }
         config.save(app)?;
         Ok(config)
     }
@@ -74,7 +104,7 @@ impl Config {
             ApiDomainMode::Domain2 => API_DOMAIN_2.to_string(),
             ApiDomainMode::Domain3 => API_DOMAIN_3.to_string(),
             ApiDomainMode::Domain4 => API_DOMAIN_4.to_string(),
-            ApiDomainMode::Domain5 => API_DOMAIN_5.to_string(),
+            ApiDomainMode::Domain5 => API_DOMAIN_1.to_string(),
             ApiDomainMode::Custom => self.custom_api_domain.clone(),
         }
     }
@@ -123,8 +153,10 @@ impl Config {
             img_download_interval_sec: 0,
             download_all_favorites_interval_sec: 0,
             update_downloaded_comics_interval_sec: 0,
-            api_domain_mode: ApiDomainMode::Domain2,
-            custom_api_domain: API_DOMAIN_2.to_string(),
+            api_domain_mode: ApiDomainMode::Domain1,
+            custom_api_domain: API_DOMAIN_1.to_string(),
+            image_domain: String::new(),
+            cover_domain: String::new(),
             should_download_cover: true,
             create_pdf_concurrency: cpu_core_num,
             enable_merge_pdf: true,
@@ -135,8 +167,8 @@ impl Config {
 
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 pub enum ApiDomainMode {
-    Domain1,
     #[default]
+    Domain1,
     Domain2,
     Domain3,
     Domain4,

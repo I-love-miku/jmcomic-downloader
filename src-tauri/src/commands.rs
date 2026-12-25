@@ -37,6 +37,12 @@ pub fn greet(name: &str) -> String {
 
 #[tauri::command]
 #[specta::specta]
+pub async fn probe_image_host(app: AppHandle, host: String) -> bool {
+    app.get_jm_client().probe_image_host(&host).await
+}
+
+#[tauri::command]
+#[specta::specta]
 #[allow(clippy::needless_pass_by_value)]
 #[instrument(level = "error", skip_all)]
 pub fn get_config(app: AppHandle) -> Config {
@@ -48,6 +54,9 @@ pub fn get_config(app: AppHandle) -> Config {
 #[allow(clippy::needless_pass_by_value)]
 #[instrument(level = "error", skip_all)]
 pub fn save_config(app: AppHandle, config: Config) -> CommandResult<()> {
+    if !crate::config::valid_host(&config.image_domain) || !crate::config::valid_host(&config.cover_domain) {
+        return Err(CommandError::from("图片域名无效", eyre::eyre!("仅填写域名")));
+    }
     let config_state = app.get_config();
     let jm_client = app.get_jm_client();
 

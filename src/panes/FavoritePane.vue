@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { commands, FavoriteSort } from '../bindings.ts'
-import { NButton, NPagination, NSelect, NTooltip, SelectProps, useMessage } from 'naive-ui'
+import { NButton, NPagination, NSelect,  SelectProps, useMessage } from 'naive-ui'
 import ComicCard from '../components/ComicCard.vue'
 import { useStore } from '../store.ts'
 import DownloadAllFavoriteButton from '../components/DownloadAllFavoriteButton.vue'
@@ -72,39 +72,26 @@ async function syncFavoriteFolder() {
 </script>
 
 <template>
-  <div class="h-full flex flex-col gap-2">
-    <div v-if="store.getFavoriteResult !== undefined" class="flex box-border px-2 pt-2">
+<button class="loginPrompt" v-if="!store.userProfile" @click="store.login=true">登录后查看收藏夹</button>
+  <div v-else class="h-full flex flex-col gap-2">
+    <div v-if="store.getFavoriteResult !== undefined" class="flex box-border gap-3 items-center px-2 pt-2">
       <n-select
         v-model:value="folderIdSelected"
         :options="folderOptions"
         :show-checkmark="false"
-        size="small"
+        size="medium"
         @update-value="getFavourite($event, 1, sortSelected)" />
       <n-select
         v-model:value="sortSelected"
         :options="sortOptions"
         :show-checkmark="false"
-        size="small"
+        size="medium"
         @update-value="getFavourite(folderIdSelected, 1, $event)" />
-      <download-all-favorite-button />
+      <n-button @click="syncFavoriteFolder">同步收藏</n-button><download-all-favorite-button />
     </div>
 
-    <div v-if="store.getFavoriteResult !== undefined" class="flex box-border px-2 gap-2">
-      <n-tooltip placement="top" trigger="hover">
-        <span>已弃用，请改用</span>
-        <span class="bg-gray-2/30 px-1 rounded">本地库存</span>
-        <span>中的</span>
-        <span class="bg-gray-2/30 px-1 rounded">更新库存</span>
-        <span>按钮</span>
-        <template #trigger>
-          <n-button disabled class="ml-auto" size="small">更新漫画</n-button>
-        </template>
-      </n-tooltip>
-      <n-button size="small" type="primary" secondary @click="syncFavoriteFolder">收藏不对点我</n-button>
-    </div>
-
-    <div v-if="store.getFavoriteResult !== undefined" class="flex flex-col gap-row-2 overflow-auto box-border px-2">
-      <ComicCard
+    <div v-if="store.getFavoriteResult !== undefined" class="shelf" :class="{compact:store.list}">
+      <ComicCard source="favorite"
         v-for="comicInFavorite in store.getFavoriteResult?.list"
         :key="comicInFavorite.id"
         :comic-id="comicInFavorite.id"

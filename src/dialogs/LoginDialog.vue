@@ -39,6 +39,7 @@ async function onLogin() {
     store.config.username = username.value
     store.config.password = password.value
   }
+  if(!remember.value)clearUsernameAndPasswordInConfig()
   showing.value = false
 }
 

@@ -2,45 +2,46 @@
 import { ref, watch } from 'vue'
 import { commands } from '../../bindings.ts'
 import { useStore } from '../../store.ts'
-import { PhFolderOpen } from '@phosphor-icons/vue'
-import IconButton from '../../components/IconButton.vue'
+
 import ChapterDownloadPanel from './components/ChapterDownloadPanel.vue'
 import ChapterExportPanel from './components/ChapterExportPanel.vue'
-import { NEmpty } from 'naive-ui'
+import { computed } from 'vue'
 
 export type ChapterPaneMode = 'download' | 'export'
 
 const store = useStore()
+const props = defineProps<{ source: string }>()
+const comic = computed(() => store.details[props.source])
 
 const chapterPaneMode = ref<ChapterPaneMode>('download')
 
 watch(
-  () => store.pickedComic,
+  () => comic.value,
   () => {
     chapterPaneMode.value = 'download'
   },
 )
 
 async function reloadPickedComic() {
-  if (store.pickedComic === undefined) {
+  if (comic.value === undefined) {
     return
   }
 
-  const result = await commands.getComic(store.pickedComic.id)
+  const result = await commands.getComic(comic.value.id)
   if (result.status === 'error') {
     console.error(result.error)
     return
   }
 
-  store.pickedComic = result.data
+  store.details[props.source] = result.data
 }
 
 async function showComicDownloadDirInFileManager() {
-  if (store.pickedComic === undefined) {
+  if (comic.value === undefined) {
     return
   }
 
-  const comicDownloadDir = store.pickedComic.comicDownloadDir
+  const comicDownloadDir = comic.value.comicDownloadDir
   if (comicDownloadDir === undefined || comicDownloadDir === null) {
     console.error('comicDownloadDir的值为undefined或null')
     return
@@ -54,34 +55,33 @@ async function showComicDownloadDirInFileManager() {
 </script>
 
 <template>
-  <div class="h-full flex flex-col box-border">
-    <n-empty v-if="store.pickedComic === undefined" description="请先选择漫画(搜索、收藏夹、每周必看、本地库存)" />
-    <template v-else>
-      <ChapterDownloadPanel
-        v-if="chapterPaneMode === 'download'"
-        v-model:chapter-pane-mode="chapterPaneMode"
-        :reload="reloadPickedComic" />
-      <ChapterExportPanel v-else v-model:chapter-pane-mode="chapterPaneMode" :reload="reloadPickedComic" />
-
-      <div class="flex p-2 pt-0">
-        <img
-          class="w-24 mr-4 object-cover"
-          :src="`https://cdn-msp3.18comic.vip/media/albums/${store.pickedComic.id}_3x4.jpg`"
-          alt=""
-          referrerpolicy="no-referrer" />
-        <div class="flex flex-col w-full">
-          <span class="font-bold text-lg line-clamp-2">{{ store.pickedComic.name }}</span>
-          <span class="text-red">作者：{{ store.pickedComic.author }}</span>
-          <span class="text-gray">标签：{{ store.pickedComic.tags }}</span>
-          <IconButton
-            v-if="store.pickedComic.isDownloaded"
-            class="mt-auto mr-auto"
-            title="打开下载目录"
-            @click="showComicDownloadDirInFileManager">
-            <PhFolderOpen :size="24" />
-          </IconButton>
+  <template v-if="comic">
+    <div class="bookHero">
+      <img
+        :src="`https://${store.config?.coverDomain || 'cdn-msp3.18comic.vip'}/media/albums/${comic.id}_3x4.jpg`"
+        referrerpolicy="no-referrer"
+        alt="" />
+      <div>
+        <small>{{ comic.tags.slice(0, 6).join(' · ') }}</small>
+        <h1>{{ comic.name }}</h1>
+        <p>{{ comic.author.join('、') }}　·　JM{{ comic.id }}　·　全 {{ comic.chapterInfos.length }} 话</p>
+        <div class="toolbar">
+          <button class="orange" @click="commands.downloadComic(comic.id)">下载全部未下载章节</button>
+          <button v-if="comic.isDownloaded" @click="showComicDownloadDirInFileManager">打开目录</button>
+          <button @click="reloadPickedComic">刷新</button>
         </div>
       </div>
-    </template>
-  </div>
+    </div>
+
+    <ChapterDownloadPanel
+      v-if="chapterPaneMode === 'download'"
+      :source="source"
+      v-model:chapter-pane-mode="chapterPaneMode"
+      :reload="reloadPickedComic" />
+    <ChapterExportPanel
+      v-else
+      :source="source"
+      v-model:chapter-pane-mode="chapterPaneMode"
+      :reload="reloadPickedComic" />
+  </template>
 </template>
